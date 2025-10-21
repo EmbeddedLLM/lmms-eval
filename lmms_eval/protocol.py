@@ -96,9 +96,9 @@ class ChatMessages(BaseModel):
                     for frame in video_input:
                         image = Image.fromarray(frame.permute(1, 2, 0).numpy().astype(np.uint8))
                         openai_message["content"].append({"type": "image_url", "image_url": {"url": f"data:image/png;base64,{self.encode_image(image)}"}})
-                # TODO, audio hasn't been implemented yet
                 elif content.type == "audio":
-                    openai_message["content"].append({"type": "audio_url", "audio_url": {"url": content.url}})
+                    encoded_audio = self.encode_audio(content.url)
+                    openai_message["content"].append({"type": "input_audio", "input_audio": {"data": encoded_audio, "format": "wav"}})
             openai_messages.append(openai_message)
         return openai_messages
 
@@ -114,3 +114,52 @@ class ChatMessages(BaseModel):
 
         base64_str = base64.b64encode(byte_data).decode("utf-8")
         return base64_str
+
+    def encode_audio(self, audio_data: Union[Dict[str, Any], str]):
+        """
+        Encode audio data to base64 WAV format.
+
+        Args:
+            audio_data: Either a dict with 'array' and 'sampling_rate' keys, or a file path string
+
+        Returns:
+            Base64-encoded WAV audio string
+        """
+        import wave
+
+        if isinstance(audio_data, str):
+            # If it's a file path, read and encode directly
+            with open(audio_data, 'rb') as f:
+                audio_bytes = f.read()
+            return base64.b64encode(audio_bytes).decode('utf-8')
+
+        # Handle dict with array and sampling_rate
+        if isinstance(audio_data, dict) and 'array' in audio_data:
+            audio_array = audio_data['array']
+            sampling_rate = audio_data.get('sampling_rate', 16000)
+
+            # Convert numpy array to bytes
+            if isinstance(audio_array, np.ndarray):
+                # Ensure audio is in int16 format
+                if audio_array.dtype == np.float32 or audio_array.dtype == np.float64:
+                    # Convert float audio to int16
+                    audio_array = (audio_array * 32767).astype(np.int16)
+                elif audio_array.dtype != np.int16:
+                    audio_array = audio_array.astype(np.int16)
+
+                # Create WAV file in memory
+                output_buffer = BytesIO()
+                with wave.open(output_buffer, 'wb') as wav_file:
+                    # Set WAV parameters
+                    n_channels = 1 if len(audio_array.shape) == 1 else audio_array.shape[1]
+                    wav_file.setnchannels(n_channels)
+                    wav_file.setsampwidth(2)  # 2 bytes for int16
+                    wav_file.setframerate(sampling_rate)
+                    wav_file.writeframes(audio_array.tobytes())
+
+                # Get bytes and encode to base64
+                audio_bytes = output_buffer.getvalue()
+                return base64.b64encode(audio_bytes).decode('utf-8')
+
+        # Fallback: try to convert to string and encode
+        raise ValueError(f"Unsupported audio data type: {type(audio_data)}")
